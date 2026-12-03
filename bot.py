@@ -13,30 +13,41 @@ from aiogram.types import (
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-TERMINAL_URL = os.getenv("TERMINAL_URL", "https://weex-terminal-grobotes.amvera.io").rstrip("/")
-BOT_WEBHOOK_SECRET = os.getenv("BOT_WEBHOOK_SECRET", "12345").strip()
+TERMINAL_URL = os.getenv("TERMINAL_URL", "https://weex-terminal-grobotes.mia0" + ".amvera.tech").rstrip("/")
+BOT_WEBHOOK_SECRET = os.getenv("BOT_WEBHOOK_SECRET", "85812913").strip()
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# Выбранный пользователем счёт для управления: chat_id -> "real" | "demo"
 user_active_account: dict[int, str] = {}
+linked_users_cache: set[int] = set()
 
 
 def get_acc(chat_id: int) -> str:
     return user_active_account.get(chat_id, "real")
 
 
-def get_bottom_menu(chat_id: int) -> ReplyKeyboardMarkup:
+def get_bottom_menu(chat_id: int, is_linked: bool = False) -> ReplyKeyboardMarkup:
+    if is_linked:
+        linked_users_cache.add(chat_id)
+    linked = chat_id in linked_users_cache
+
     acc = get_acc(chat_id)
-    mode_btn = "🟢 Счёт: РЕАЛ (сменить)" if acc == "real" else "🧪 Счёт: ДЕМО (сменить)"
+    mode_btn = "🟢 Счёт: РЕАЛ" if acc == "real" else "🧪 Счёт: ДЕМО"
+
+    kb_rows = [
+        [KeyboardButton(text="💰 Баланс и позиции"), KeyboardButton(text="⏳ Лимитки")],
+        [KeyboardButton(text="📈 Статистика PnL"), KeyboardButton(text=mode_btn)],
+        [KeyboardButton(text="🤖 Автобот: вкл/выкл"), KeyboardButton(text="🚨 Закрыть все")],
+    ]
+    if linked:
+        kb_rows.append([KeyboardButton(text="🌐 Открыть терминал")])
+    else:
+        kb_rows.append([KeyboardButton(text="🌐 Открыть терминал"), KeyboardButton(text="🔗 Привязка / Регистрация")])
+
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="💰 Баланс и позиции"), KeyboardButton(text=mode_btn)],
-            [KeyboardButton(text="🤖 Автобот: вкл/выкл"), KeyboardButton(text="🚨 Закрыть все позиции")],
-            [KeyboardButton(text="🔗 Привязка / Код регистрации")],
-        ],
+        keyboard=kb_rows,
         resize_keyboard=True,
         is_persistent=True,
     )
@@ -54,6 +65,16 @@ async def post_terminal(endpoint: str, payload: dict) -> dict:
                 return data
     except Exception as e:
         return {"ok": False, "text": f"⚠️ Ошибка связи с терминалом: {e}"}
+
+
+async def check_user_linked(chat_id: int) -> bool:
+    if chat_id in linked_users_cache:
+        return True
+    res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": get_acc(chat_id)})
+    if res.get("ok"):
+        linked_users_cache.add(chat_id)
+        return True
+    return False
 
 
 def fmt_ep(val: float) -> str:
@@ -126,20 +147,77 @@ def build_status_message_and_kb(data: dict, page: int = 0) -> tuple[str, InlineK
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def build_orders_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
+    acc = data.get("account", "demo")
+    acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
+    orders = data.get("orders") or []
+    lines = [f"⏳ <b>Активные лимитные ордера [{acc_title}] ({len(orders)}):</b>", ""]
+    rows = []
+    if not orders:
+        lines.append("<i>Ожидающих лимитных ордеров сейчас нет.</i>")
+    else:
+        for o in orders[:15]:
+            sym = o["symbol"]
+            sd = o["side"]
+            pr = fmt_ep(float(o["price"]))
+            qty = o["qty"]
+            oid = o["orderId"]
+            notional = float(o["price"]) * float(qty)
+            lines.append(f"• <b>{sym}</b> ({sd}) | цена <code>{pr}</code> | объём <b>{qty}</b> (~{notional:.1f}$)")
+            rows.append([
+                InlineKeyboardButton(text=f"❌ Отменить {sym} @ {pr}", callback_data=f"tga:cord:{acc}:{sym}:{oid}")
+            ])
+    rows.append([
+        InlineKeyboardButton(text="🔄 Обновить лимитки", callback_data=f"tga:orders:{acc}"),
+        InlineKeyboardButton(text="🌐 Терминал", url=TERMINAL_URL),
+    ])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
+    acc = data.get("account", "demo")
+    per = data.get("period", "all")
+    acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
+    per_names = {"today": "За последние 24 часа", "7d": "За 7 дней", "all": "За всё время"}
+    net = float(data.get("netPnl") or 0)
+    net_sign = "+" if net >= 0 else ""
+
+    lines = [
+        f"📈 <b>Статистика PnL [{acc_title}]</b>",
+        f"Период: <i>{per_names.get(per, 'За всё время')}</i>",
+        "",
+        f"• Закрыто сделок: <b>{data.get('total', 0)}</b> ({data.get('wins', 0)}W / {data.get('losses', 0)}L)",
+        f"• Винрейт: <b>{data.get('winrate', 0):.1f}%</b>",
+        f"• Чистый PnL: <b>{net_sign}{net:.2f} USDT</b>",
+        f"• Средний профит / убыток: <b>+{data.get('avgWin', 0):.2f}$</b> / <b>{data.get('avgLoss', 0):.2f}$</b>",
+    ]
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=("• 24ч •" if per == "today" else "24ч"), callback_data=f"tga:stats:{acc}:today"),
+            InlineKeyboardButton(text=("• 7 дней •" if per == "7d" else "7 дней"), callback_data=f"tga:stats:{acc}:7d"),
+            InlineKeyboardButton(text=("• Всё время •" if per == "all" else "Всё время"), callback_data=f"tga:stats:{acc}:all"),
+        ],
+        [InlineKeyboardButton(text="🌐 Подробный график в терминале", url=TERMINAL_URL)],
+    ])
+    return "\n".join(lines), kb
+
+
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     chat_id = message.chat.id
+    is_linked = await check_user_linked(chat_id)
+    extra_note = "" if is_linked else "• Привязка аккаунта (<code>/link КОД</code>) и регистрация (<code>/reg</code>)\n"
     await message.answer(
         "🎛 <b>Пульт управления WeR Futures Terminal</b>\n\n"
         "Доступные функции:\n"
-        "• Просмотр баланса и открытых позиций (<b>Реал</b> и <b>Демо</b>)\n"
-        "• Перенос стоп-лосса в <b>+0.2% выше входа</b> в один тап\n"
-        "• Частичное (<b>50%</b>) или полное (<b>100%</b>) закрытие сделок\n"
+        "• Баланс, открытые позиции и перенос стопа в <b>+0.2%</b>\n"
+        "• Просмотр и отмена <b>активных лимитных ордеров</b>\n"
+        "• <b>Статистика PnL</b> и винрейт за 24ч / 7 дней / всё время\n"
         "• Быстрое включение и пауза <b>Автобота</b>\n"
-        "• Привязка аккаунта (<code>/link КОД</code>) и регистрация (<code>/reg</code>)\n\n"
-        "Используйте компактное меню внизу экрана:",
+        f"{extra_note}\n"
+        "Выберите действие в меню внизу:",
         parse_mode="HTML",
-        reply_markup=get_bottom_menu(chat_id),
+        reply_markup=get_bottom_menu(chat_id, is_linked=is_linked),
     )
 
 
@@ -157,9 +235,10 @@ async def cmd_link(message: types.Message):
     res = await post_terminal("/api/webhook/telegram-link", {"linkCode": code, "chatId": message.chat.id})
     if res.get("ok"):
         await message.answer(
-            f"✅ Telegram успешно привязан к аккаунту <b>{res.get('username')}</b>!",
+            f"✅ Telegram успешно привязан к аккаунту <b>{res.get('username')}</b>!\n"
+            f"Кнопка регистрации убрана из основного меню.",
             parse_mode="HTML",
-            reply_markup=get_bottom_menu(message.chat.id),
+            reply_markup=get_bottom_menu(message.chat.id, is_linked=True),
         )
     else:
         await message.answer(res.get("text", "❌ Не удалось привязать аккаунт."), parse_mode="HTML")
@@ -181,22 +260,45 @@ async def cmd_reg(message: types.Message):
         await message.answer(f"⚠️ {detail}", parse_mode="HTML")
 
 
-@dp.message(F.text == "🔗 Привязка / Код регистрации")
+@dp.message(F.text == "🔗 Привязка / Регистрация")
 async def btn_link_or_reg(message: types.Message):
+    if await check_user_linked(message.chat.id):
+        await message.answer(
+            "✅ Ваш аккаунт уже привязан к терминалу!",
+            reply_markup=get_bottom_menu(message.chat.id, is_linked=True),
+        )
+        return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🆕 Получить код регистрации (/reg)", callback_data="tga:get_reg")],
         [InlineKeyboardButton(text="🌐 Перейти в Личный кабинет", url=TERMINAL_URL)],
     ])
     await message.answer(
         "🔗 <b>Привязка аккаунта и регистрация</b>\n\n"
-        "• Если у вас <b>уже есть аккаунт</b> в терминале — скопируйте команду <code>/link TG-XXXXXX</code> из Личного кабинета и отправьте её сюда.\n"
-        "• Если вы <b>регистрируете новый аккаунт</b> — нажмите кнопку ниже, чтобы получить 6-значный код:",
+        "• Если у вас <b>уже есть аккаунт</b> — скопируйте команду <code>/link TG-XXXXXX</code> из Личного кабинета и отправьте сюда.\n"
+        "• Если вы <b>регистрируете новый аккаунт</b> — нажмите кнопку ниже для получения кода:",
         parse_mode="HTML",
         reply_markup=kb,
     )
 
 
-@dp.message(F.text.in_(["🟢 Счёт: РЕАЛ (сменить)", "🧪 Счёт: ДЕМО (сменить)"]))
+@dp.message(F.text == "🌐 Открыть терминал")
+async def btn_open_terminal(message: types.Message):
+    chat_id = message.chat.id
+    was_linked = chat_id in linked_users_cache
+    is_linked = await check_user_linked(chat_id)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚀 Перейти в WeR Futures Terminal", url=TERMINAL_URL)]
+    ])
+    await message.answer(
+        "🌐 <b>WeR Futures Terminal</b>\nНажмите кнопку ниже, чтобы открыть веб-терминал:",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+    if is_linked and not was_linked:
+        await message.answer("Меню обновлено.", reply_markup=get_bottom_menu(chat_id, is_linked=True))
+
+
+@dp.message(F.text.in_(["🟢 Счёт: РЕАЛ", "🧪 Счёт: ДЕМО", "🟢 Счёт: РЕАЛ (сменить)", "🧪 Счёт: ДЕМО (сменить)"]))
 async def switch_account_mode(message: types.Message):
     chat_id = message.chat.id
     new_acc = "demo" if get_acc(chat_id) == "real" else "real"
@@ -208,16 +310,43 @@ async def switch_account_mode(message: types.Message):
 @dp.message(F.text == "💰 Баланс и позиции")
 async def show_balance_and_positions(message: types.Message):
     chat_id = message.chat.id
+    was_linked = chat_id in linked_users_cache
     acc = get_acc(chat_id)
     res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": acc})
     if not res.get("ok"):
         await message.answer(res.get("text", "Ошибка"), parse_mode="HTML", reply_markup=get_bottom_menu(chat_id))
         return
+    if not was_linked:
+        await message.answer("✅ Аккаунт подтверждён, меню обновлено.", reply_markup=get_bottom_menu(chat_id, is_linked=True))
     txt, kb = build_status_message_and_kb(res)
     await message.answer(txt, parse_mode="HTML", reply_markup=kb)
 
 
-@dp.message(F.text == "🤖 Автобот: вкл/выкл")
+@dp.message(F.text == "⏳ Лимитки")
+async def show_open_orders(message: types.Message):
+    chat_id = message.chat.id
+    acc = get_acc(chat_id)
+    res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "orders", "account": acc})
+    if not res.get("ok"):
+        await message.answer(res.get("text", "Ошибка загрузки лимиток"), parse_mode="HTML")
+        return
+    txt, kb = build_orders_message_and_kb(res)
+    await message.answer(txt, parse_mode="HTML", reply_markup=kb)
+
+
+@dp.message(F.text == "📈 Статистика PnL")
+async def show_pnl_stats(message: types.Message):
+    chat_id = message.chat.id
+    acc = get_acc(chat_id)
+    res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "stats", "account": acc, "period": "all"})
+    if not res.get("ok"):
+        await message.answer(res.get("text", "Ошибка загрузки статистики"), parse_mode="HTML")
+        return
+    txt, kb = build_stats_message_and_kb(res)
+    await message.answer(txt, parse_mode="HTML", reply_markup=kb)
+
+
+@dp.message(F.text.in_(["🤖 Автобот: вкл/выкл", "🤖 Автобот: статус / вкл-выкл"]))
 async def show_autobot_controls(message: types.Message):
     chat_id = message.chat.id
     res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": get_acc(chat_id)})
@@ -239,18 +368,32 @@ async def show_autobot_controls(message: types.Message):
     )
 
 
-@dp.message(F.text == "🚨 Закрыть все позиции")
+@dp.message(F.text.in_(["🚨 Закрыть все", "🚨 Закрыть все позиции"]))
 async def ask_close_all(message: types.Message):
     chat_id = message.chat.id
     acc = get_acc(chat_id)
     lbl = "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТЕ"
+
+    res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": acc})
+    pos_list = res.get("positions") or [] if res.get("ok") else []
+    if res.get("ok") and not pos_list:
+        await message.answer(f"ℹ️ На <b>{lbl}</b> сейчас нет открытых позиций.", parse_mode="HTML")
+        return
+
+    cnt_txt = f" (<b>{len(pos_list)} шт.</b>, PnL: <b>{res.get('unrealizedPnl', 0):+.2f} USDT</b>)" if res.get("ok") else ""
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="✅ Да, закрыть ВСЕ", callback_data=f"tga:close_all:{acc}"),
-            InlineKeyboardButton(text="Отмена", callback_data="tga:cancel"),
+            InlineKeyboardButton(text="❌ Отмена", callback_data="tga:cancel"),
+            InlineKeyboardButton(text="⚠️ Да, закрыть (Шаг 1/2)", callback_data=f"tga:close_all_s1:{acc}"),
         ]
     ])
-    await message.answer(f"⚠️ Вы уверены, что хотите закрыть <b>все открытые позиции</b> на <b>{lbl}</b>?", parse_mode="HTML", reply_markup=kb)
+    await message.answer(
+        f"⚠️ <b>ВНИМАНИЕ! Защита от случайного нажатия</b>\n\n"
+        f"Вы собираетесь закрыть <b>ВСЕ открытые позиции</b>{cnt_txt} по рынку на <b>{lbl}</b>.\n"
+        f"Нажмите кнопку подтверждения справа:",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
 
 
 @dp.callback_query(F.data.startswith("tga:"))
@@ -293,17 +436,73 @@ async def handle_terminal_callback(callback: types.CallbackQuery):
         await callback.answer("Обновлено" if act == "refresh" else f"Страница {pg + 1}")
         return
 
+    if act == "orders":
+        acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "orders", "account": acc})
+        if res.get("ok"):
+            txt, kb = build_orders_message_and_kb(res)
+            try:
+                await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
+            except Exception:
+                pass
+        await callback.answer("Список лимиток обновлён")
+        return
+
+    if act == "cord" and len(parts) >= 5:
+        acc, sym, oid = parts[2], parts[3], parts[4]
+        res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "cancel_order", "account": acc, "symbol": sym, "orderId": oid})
+        clean_alert = res.get("text", "Готово").replace("<b>", "").replace("</b>", "")
+        await callback.answer(clean_alert, show_alert=True)
+        if res.get("ok"):
+            res_list = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "orders", "account": acc})
+            if res_list.get("ok"):
+                txt, kb = build_orders_message_and_kb(res_list)
+                try:
+                    await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
+                except Exception:
+                    pass
+        return
+
+    if act == "stats":
+        acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        per = parts[3] if len(parts) > 3 else "all"
+        res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "stats", "account": acc, "period": per})
+        if res.get("ok"):
+            txt, kb = build_stats_message_and_kb(res)
+            try:
+                await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
+            except Exception:
+                pass
+        await callback.answer("Статистика обновлена")
+        return
+
     if act in ("toggle_demo", "toggle_real"):
         res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": act})
         await callback.message.edit_text(res.get("text", "Готово"), parse_mode="HTML")
         await callback.answer()
         return
 
-    if act == "close_all":
+    if act == "close_all_s1":
+        acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        lbl = "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТЕ"
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔥 ТОЧНО ЗАКРЫТЬ ВСЕ (Шаг 2/2)", callback_data=f"tga:close_all_exec:{acc}")],
+            [InlineKeyboardButton(text="❌ Отменить и оставить сделки", callback_data="tga:cancel")],
+        ])
+        await callback.message.edit_text(
+            f"🚨 <b>ПОСЛЕДНЕЕ ПОДТВЕРЖДЕНИЕ</b>\n\n"
+            f"Все сделки на <b>{lbl}</b> будут немедленно закрыты по рыночной цене без возможности отмены!",
+            parse_mode="HTML",
+            reply_markup=kb,
+        )
+        await callback.answer("Требуется второе подтверждение")
+        return
+
+    if act == "close_all_exec":
         acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
         res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "close_all", "account": acc})
         await callback.message.edit_text(res.get("text", "Выполнено"), parse_mode="HTML")
-        await callback.answer()
+        await callback.answer("Все позиции закрыты")
         return
 
     if act in ("be", "c50", "c100") and len(parts) >= 5:
@@ -355,4 +554,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
