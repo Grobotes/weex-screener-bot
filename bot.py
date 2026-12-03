@@ -56,11 +56,31 @@ async def post_terminal(endpoint: str, payload: dict) -> dict:
         return {"ok": False, "text": f"⚠️ Ошибка связи с терминалом: {e}"}
 
 
-def build_status_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
+def fmt_ep(val: float) -> str:
+    if val <= 0:
+        return "0"
+    if val >= 100:
+        return f"{val:.2f}"
+    if val >= 1:
+        return f"{val:.4f}"
+    if val >= 0.01:
+        return f"{val:.5f}"
+    return f"{val:.6f}"
+
+
+def build_status_message_and_kb(data: dict, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     acc = data.get("account", "demo")
     acc_title = "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТ"
     pnl = float(data.get("unrealizedPnl") or 0)
     pnl_sign = "+" if pnl >= 0 else ""
+
+    positions = data.get("positions") or []
+    per_page = 10
+    total = len(positions)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    start = page * per_page
+    end = min(start + per_page, total)
 
     lines = [
         f"<b>{acc_title}</b>",
@@ -72,25 +92,35 @@ def build_status_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
     ]
 
     rows = []
-    positions = data.get("positions") or []
     if not positions:
         lines.append("<i>Открытых позиций сейчас нет.</i>")
     else:
-        lines.append(f"<b>Открытые позиции ({len(positions)}):</b>")
-        for p in positions[:10]:
+        page_info = f" (стр. {page + 1}/{total_pages}, показаны {start + 1}–{end})" if total > per_page else ""
+        lines.append(f"<b>Открытые позиции ({total}){page_info}:</b>")
+        for p in positions[start:end]:
             sym = p["symbol"]
             sd = p["side"]
             p_pnl = float(p["pnl"])
             p_s = "+" if p_pnl >= 0 else ""
-            lines.append(f"• <b>{sym}</b> ({sd}) | вход <code>{p['entry']}</code> | PnL: <b>{p_s}{p_pnl:.2f}$</b>")
+            ep_str = fmt_ep(float(p["entry"]))
+            lines.append(f"• <b>{sym}</b> ({sd}) | вход <code>{ep_str}</code> | PnL: <b>{p_s}{p_pnl:.2f}$</b>")
             rows.append([
                 InlineKeyboardButton(text=f"🔒 {sym} +0.2%", callback_data=f"tga:be:{acc}:{sym}:{sd}"),
                 InlineKeyboardButton(text="✂️ 50%", callback_data=f"tga:c50:{acc}:{sym}:{sd}"),
                 InlineKeyboardButton(text="❌ 100%", callback_data=f"tga:c100:{acc}:{sym}:{sd}"),
             ])
 
+    if total_pages > 1:
+        nav_row = []
+        if page > 0:
+            nav_row.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"tga:page:{acc}:{page - 1}"))
+        nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1} / {total_pages}", callback_data=f"tga:page:{acc}:{page}"))
+        if page < total_pages - 1:
+            nav_row.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"tga:page:{acc}:{page + 1}"))
+        rows.append(nav_row)
+
     rows.append([
-        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"tga:refresh:{acc}"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"tga:page:{acc}:{page}"),
         InlineKeyboardButton(text="🌐 Открыть терминал", url=TERMINAL_URL),
     ])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
@@ -250,13 +280,17 @@ async def handle_terminal_callback(callback: types.CallbackQuery):
         await callback.answer()
         return
 
-    if act == "refresh":
+    if act in ("refresh", "page"):
         acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        pg = int(parts[3]) if (act == "page" and len(parts) > 3 and parts[3].isdigit()) else 0
         res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": acc})
         if res.get("ok"):
-            txt, kb = build_status_message_and_kb(res)
-            await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
-        await callback.answer("Обновлено")
+            txt, kb = build_status_message_and_kb(res, page=pg)
+            try:
+                await callback.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
+            except Exception:
+                pass
+        await callback.answer("Обновлено" if act == "refresh" else f"Страница {pg + 1}")
         return
 
     if act in ("toggle_demo", "toggle_real"):
