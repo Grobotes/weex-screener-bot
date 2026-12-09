@@ -179,9 +179,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
     per = data.get("period", "all")
     acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
     per_names = {"today": "За последние 24 часа", "7d": "За последние 7 дней", "all": "За всё время"}
-    net = float(data.get("netPnl") or 0)
-    net_pct = data.get("netPnlPct")
-    pct_part = f" (<b>{float(net_pct):+.2f}%</b> к депозиту)" if net_pct is not None else ""
+    net_pct = float(data.get("netPnlPct") or 0)
 
     lines = [
         f"📈 <b>Статистика PnL [{acc_title}]</b>",
@@ -189,7 +187,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
         "",
         f"• Закрыто сделок: <b>{data.get('total', 0)}</b> ({data.get('wins', 0)}W / {data.get('losses', 0)}L)",
         f"• Винрейт: <b>{data.get('winrate', 0):.1f}%</b>",
-        f"• Чистый PnL: <b>{net:+.2f} USDT</b>{pct_part}",
+        f"• Чистый PnL: <b>{net_pct:+.2f}%</b> к депозиту",
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
