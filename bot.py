@@ -178,7 +178,12 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
     acc = data.get("account", "demo")
     per = data.get("period", "all")
     acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
-    per_names = {"today": "За последние 24 часа", "7d": "За последние 7 дней", "all": "За всё время"}
+    per_names = {
+        "today": "За 1 день (24 часа)",
+        "7d": "За 7 дней",
+        "30d": "За месяц (30 дней)",
+        "all": "За всё время",
+    }
     net_pct = float(data.get("netPnlPct") or 0)
 
     lines = [
@@ -191,8 +196,9 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text=("• 24ч •" if per == "today" else "24ч"), callback_data=f"tga:stats:{acc}:today"),
+            InlineKeyboardButton(text=("• 1 день •" if per == "today" else "1 день"), callback_data=f"tga:stats:{acc}:today"),
             InlineKeyboardButton(text=("• 7 дней •" if per == "7d" else "7 дней"), callback_data=f"tga:stats:{acc}:7d"),
+            InlineKeyboardButton(text=("• Месяц •" if per == "30d" else "Месяц"), callback_data=f"tga:stats:{acc}:30d"),
             InlineKeyboardButton(text=("• Всё время •" if per == "all" else "Всё время"), callback_data=f"tga:stats:{acc}:all"),
         ],
         [InlineKeyboardButton(text="🖥 Подробный график в терминале", url=TERMINAL_URL)],
