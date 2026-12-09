@@ -178,9 +178,10 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
     acc = data.get("account", "demo")
     per = data.get("period", "all")
     acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
-    per_names = {"today": "За последние 24 часа", "7d": "За 7 дней", "all": "За всё время"}
+    per_names = {"today": "За последние 24 часа", "7d": "За последние 7 дней", "all": "За всё время"}
     net = float(data.get("netPnl") or 0)
-    net_sign = "+" if net >= 0 else ""
+    net_pct = data.get("netPnlPct")
+    pct_part = f" (<b>{float(net_pct):+.2f}%</b> к депозиту)" if net_pct is not None else ""
 
     lines = [
         f"📈 <b>Статистика PnL [{acc_title}]</b>",
@@ -188,8 +189,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
         "",
         f"• Закрыто сделок: <b>{data.get('total', 0)}</b> ({data.get('wins', 0)}W / {data.get('losses', 0)}L)",
         f"• Винрейт: <b>{data.get('winrate', 0):.1f}%</b>",
-        f"• Чистый PnL: <b>{net_sign}{net:.2f} USDT</b>",
-        f"• Средний профит / убыток: <b>+{data.get('avgWin', 0):.2f}$</b> / <b>{data.get('avgLoss', 0):.2f}$</b>",
+        f"• Чистый PnL: <b>{net:+.2f} USDT</b>{pct_part}",
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -197,7 +197,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton(text=("• 7 дней •" if per == "7d" else "7 дней"), callback_data=f"tga:stats:{acc}:7d"),
             InlineKeyboardButton(text=("• Всё время •" if per == "all" else "Всё время"), callback_data=f"tga:stats:{acc}:all"),
         ],
-        [InlineKeyboardButton(text="🌐 Подробный график в терминале", url=TERMINAL_URL)],
+        [InlineKeyboardButton(text="🖥 Подробный график в терминале", url=TERMINAL_URL)],
     ])
     return "\n".join(lines), kb
 
