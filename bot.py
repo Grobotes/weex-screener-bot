@@ -23,9 +23,28 @@ dp = Dispatcher()
 user_active_account: dict[int, str] = {}
 linked_users_cache: set[int] = set()
 
+ACC_ORDER = ["weex", "bingx", "mexc", "ourbit", "demo"]
+ACC_LABELS = {
+    "weex": "🟢 WEEX",
+    "real": "🟢 WEEX",
+    "bingx": "🔵 BingX",
+    "mexc": "🟡 MEXC",
+    "ourbit": "🟠 Ourbit",
+    "demo": "🧪 ДЕМО",
+}
+ACC_FULL_TITLES = {
+    "weex": "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX",
+    "real": "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX",
+    "bingx": "🔵 РЕАЛЬНЫЙ СЧЁТ BINGX",
+    "mexc": "🟡 РЕАЛЬНЫЙ СЧЁТ MEXC",
+    "ourbit": "🟠 РЕАЛЬНЫЙ СЧЁТ OURBIT",
+    "demo": "🧪 ДЕМО-СЧЁТ",
+}
+
 
 def get_acc(chat_id: int) -> str:
-    return user_active_account.get(chat_id, "real")
+    val = user_active_account.get(chat_id, "weex")
+    return "weex" if val == "real" else val
 
 
 def get_bottom_menu(chat_id: int, is_linked: bool = False) -> ReplyKeyboardMarkup:
@@ -34,7 +53,7 @@ def get_bottom_menu(chat_id: int, is_linked: bool = False) -> ReplyKeyboardMarku
     linked = chat_id in linked_users_cache
 
     acc = get_acc(chat_id)
-    mode_btn = "🟢 Счёт: РЕАЛ" if acc == "real" else "🧪 Счёт: ДЕМО"
+    mode_btn = f"Счёт: {ACC_LABELS.get(acc, '🟢 WEEX')}"
 
     kb_rows = [
         [KeyboardButton(text="💰 Баланс и позиции"), KeyboardButton(text="⏳ Лимитки")],
@@ -88,10 +107,11 @@ def fmt_ep(val: float) -> str:
         return f"{val:.5f}"
     return f"{val:.6f}"
 
-
 def build_status_message_and_kb(data: dict, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
-    acc = data.get("account", "demo")
-    acc_title = "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТ"
+    acc = data.get("account", "weex")
+    if acc == "real":
+        acc = "weex"
+    acc_title = ACC_FULL_TITLES.get(acc, "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX")
     pnl = float(data.get("unrealizedPnl") or 0)
     pnl_sign = "+" if pnl >= 0 else ""
 
@@ -108,11 +128,22 @@ def build_status_message_and_kb(data: dict, page: int = 0) -> tuple[str, InlineK
         f"• Баланс (Equity): <b>{data.get('equity', 0):.2f} USDT</b>",
         f"• Доступно: <b>{data.get('available', 0):.2f} USDT</b>",
         f"• Текущий PnL: <b>{pnl_sign}{pnl:.2f} USDT</b>",
-        f"• Автобот: Демо {'🟢 ВКЛ' if data.get('demoBot') else '🔴 ВЫКЛ'} | Реал {'🟢 ВКЛ' if data.get('realBot') else '🔴 ВЫКЛ'}",
+        f"• Автобот: Демо {'🟢' if data.get('demoBot') else '🔴'} | WEEX {'🟢' if data.get('realBot') else '🔴'}",
         "",
     ]
 
-    rows = []
+    rows = [
+        [
+            InlineKeyboardButton(text=("• WEEX •" if acc == "weex" else "🟢 WEEX"), callback_data="tga:page:weex:0"),
+            InlineKeyboardButton(text=("• BingX •" if acc == "bingx" else "🔵 BingX"), callback_data="tga:page:bingx:0"),
+            InlineKeyboardButton(text=("• MEXC •" if acc == "mexc" else "🟡 MEXC"), callback_data="tga:page:mexc:0"),
+        ],
+        [
+            InlineKeyboardButton(text=("• Ourbit •" if acc == "ourbit" else "🟠 Ourbit"), callback_data="tga:page:ourbit:0"),
+            InlineKeyboardButton(text=("• ДЕМО •" if acc == "demo" else "🧪 ДЕМО"), callback_data="tga:page:demo:0"),
+        ],
+    ]
+
     if not positions:
         lines.append("<i>Открытых позиций сейчас нет.</i>")
     else:
@@ -148,8 +179,10 @@ def build_status_message_and_kb(data: dict, page: int = 0) -> tuple[str, InlineK
 
 
 def build_orders_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
-    acc = data.get("account", "demo")
-    acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
+    acc = data.get("account", "weex")
+    if acc == "real":
+        acc = "weex"
+    acc_title = ACC_LABELS.get(acc, "🟢 WEEX")
     orders = data.get("orders") or []
     lines = [f"⏳ <b>Активные лимитные ордера [{acc_title}] ({len(orders)}):</b>", ""]
     rows = []
@@ -175,9 +208,11 @@ def build_orders_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
 
 
 def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
-    acc = data.get("account", "demo")
+    acc = data.get("account", "weex")
+    if acc == "real":
+        acc = "weex"
     per = data.get("period", "all")
-    acc_title = "🟢 РЕАЛ WEEX" if acc == "real" else "🧪 ДЕМО"
+    acc_title = ACC_LABELS.get(acc, "🟢 WEEX")
     per_names = {
         "today": "За 1 день (24 часа)",
         "7d": "За 7 дней",
@@ -185,6 +220,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
         "all": "За всё время",
     }
     net_pct = float(data.get("netPnlPct") or 0)
+    net_usdt = float(data.get("netPnl") or 0)
 
     lines = [
         f"📈 <b>Статистика PnL [{acc_title}]</b>",
@@ -192,9 +228,18 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
         "",
         f"• Закрыто сделок: <b>{data.get('total', 0)}</b> ({data.get('wins', 0)}W / {data.get('losses', 0)}L)",
         f"• Винрейт: <b>{data.get('winrate', 0):.1f}%</b>",
-        f"• Чистый PnL: <b>{net_pct:+.2f}%</b> к депозиту",
+        f"• Чистый PnL: <b>{net_usdt:+.2f} USDT</b> (<b>{net_pct:+.2f}%</b> к депозиту)",
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=("• WEEX •" if acc == "weex" else "🟢 WEEX"), callback_data=f"tga:stats:weex:{per}"),
+            InlineKeyboardButton(text=("• BingX •" if acc == "bingx" else "🔵 BingX"), callback_data=f"tga:stats:bingx:{per}"),
+            InlineKeyboardButton(text=("• MEXC •" if acc == "mexc" else "🟡 MEXC"), callback_data=f"tga:stats:mexc:{per}"),
+        ],
+        [
+            InlineKeyboardButton(text=("• Ourbit •" if acc == "ourbit" else "🟠 Ourbit"), callback_data=f"tga:stats:ourbit:{per}"),
+            InlineKeyboardButton(text=("• ДЕМО •" if acc == "demo" else "🧪 ДЕМО"), callback_data=f"tga:stats:demo:{per}"),
+        ],
         [
             InlineKeyboardButton(text=("• 1 день •" if per == "today" else "1 день"), callback_data=f"tga:stats:{acc}:today"),
             InlineKeyboardButton(text=("• 7 дней •" if per == "7d" else "7 дней"), callback_data=f"tga:stats:{acc}:7d"),
@@ -302,12 +347,14 @@ async def btn_open_terminal(message: types.Message):
         await message.answer("Меню обновлено.", reply_markup=get_bottom_menu(chat_id, is_linked=True))
 
 
-@dp.message(F.text.in_(["🟢 Счёт: РЕАЛ", "🧪 Счёт: ДЕМО", "🟢 Счёт: РЕАЛ (сменить)", "🧪 Счёт: ДЕМО (сменить)"]))
+@dp.message(F.text.startswith("Счёт:") | F.text.in_(["🟢 Счёт: РЕАЛ", "🧪 Счёт: ДЕМО"]))
 async def switch_account_mode(message: types.Message):
     chat_id = message.chat.id
-    new_acc = "demo" if get_acc(chat_id) == "real" else "real"
+    cur_acc = get_acc(chat_id)
+    idx = ACC_ORDER.index(cur_acc) if cur_acc in ACC_ORDER else 0
+    new_acc = ACC_ORDER[(idx + 1) % len(ACC_ORDER)]
     user_active_account[chat_id] = new_acc
-    lbl = "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX" if new_acc == "real" else "🧪 ДЕМО-СЧЁТ"
+    lbl = ACC_FULL_TITLES.get(new_acc, "🟢 РЕАЛЬНЫЙ СЧЁТ WEEX")
     await message.answer(f"Активный счёт переключён на: <b>{lbl}</b>", parse_mode="HTML", reply_markup=get_bottom_menu(chat_id))
 
 
@@ -376,7 +423,8 @@ async def show_autobot_controls(message: types.Message):
 async def ask_close_all(message: types.Message):
     chat_id = message.chat.id
     acc = get_acc(chat_id)
-    lbl = "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТЕ"
+    lbl = ACC_FULL_TITLES.get(acc, "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX")
+
 
     res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": acc})
     pos_list = res.get("positions") or [] if res.get("ok") else []
@@ -429,6 +477,7 @@ async def handle_terminal_callback(callback: types.CallbackQuery):
 
     if act in ("refresh", "page"):
         acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        user_active_account[chat_id] = "weex" if acc == "real" else acc
         pg = int(parts[3]) if (act == "page" and len(parts) > 3 and parts[3].isdigit()) else 0
         res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "status", "account": acc})
         if res.get("ok"):
@@ -469,6 +518,7 @@ async def handle_terminal_callback(callback: types.CallbackQuery):
 
     if act == "stats":
         acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
+        user_active_account[chat_id] = "weex" if acc == "real" else acc
         per = parts[3] if len(parts) > 3 else "all"
         res = await post_terminal("/api/webhook/tg-command", {"chatId": chat_id, "action": "stats", "account": acc, "period": per})
         if res.get("ok"):
@@ -488,7 +538,7 @@ async def handle_terminal_callback(callback: types.CallbackQuery):
 
     if act == "close_all_s1":
         acc = parts[2] if len(parts) > 2 else get_acc(chat_id)
-        lbl = "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX" if acc == "real" else "🧪 ДЕМО-СЧЁТЕ"
+        lbl = ACC_FULL_TITLES.get(acc, "🟢 РЕАЛЬНОМ СЧЁТЕ WEEX")
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔥 ТОЧНО ЗАКРЫТЬ ВСЕ (Шаг 2/2)", callback_data=f"tga:close_all_exec:{acc}")],
             [InlineKeyboardButton(text="❌ Отменить и оставить сделки", callback_data="tga:cancel")],
