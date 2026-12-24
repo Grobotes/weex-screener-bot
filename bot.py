@@ -13,7 +13,7 @@ from aiogram.types import (
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-TERMINAL_URL = os.getenv("TERMINAL_URL", "https://weex-terminal-grobotes.mia0" + ".amvera.tech").rstrip("/")
+TERMINAL_URL = os.getenv("TERMINAL_URL", "https://weex-terminal-grobotes" + ".amvera.tech").rstrip("/")
 BOT_WEBHOOK_SECRET = os.getenv("BOT_WEBHOOK_SECRET", "85812913").strip()
 
 logging.basicConfig(level=logging.INFO)
@@ -76,10 +76,11 @@ async def post_terminal(endpoint: str, payload: dict) -> dict:
     payload["secret"] = BOT_WEBHOOK_SECRET
     urls_to_try = [
         f"{TERMINAL_URL}{endpoint}",
-        f"http://amvera-grobotes-run-weex-terminal:80{endpoint}",
+        f"https://amvera.tech{endpoint}",
         f"http://amvera-grobotes-run-weex-terminal:8000{endpoint}",
-        f"http://weex-terminal:80{endpoint}",
+        f"http://amvera-grobotes-run-weex-terminal:80{endpoint}",
     ]
+
     errs = []
     async with aiohttp.ClientSession() as session:
         for url in urls_to_try:
