@@ -228,7 +228,7 @@ def build_stats_message_and_kb(data: dict) -> tuple[str, InlineKeyboardMarkup]:
         "",
         f"• Закрыто сделок: <b>{data.get('total', 0)}</b> ({data.get('wins', 0)}W / {data.get('losses', 0)}L)",
         f"• Винрейт: <b>{data.get('winrate', 0):.1f}%</b>",
-        f"• Чистый PnL: <b>{net_usdt:+.2f} USDT</b> (<b>{net_pct:+.2f}%</b> к депозиту)",
+        f"• Чистый PnL: <b>{net_pct:+.2f}%</b> к депозиту",
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
