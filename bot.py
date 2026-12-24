@@ -73,19 +73,26 @@ def get_bottom_menu(chat_id: int, is_linked: bool = False) -> ReplyKeyboardMarku
 
 
 async def post_terminal(endpoint: str, payload: dict) -> dict:
-    url = f"{TERMINAL_URL}{endpoint}"
     payload["secret"] = BOT_WEBHOOK_SECRET
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, json=payload, timeout=12) as resp:
-                data = await resp.json()
-                if resp.status >= 400 and isinstance(data, dict) and "detail" in data:
-                    return {"ok": False, "text": f"⚠️ {data['detail']}"}
-                return data
-    except Exception as e:
-        return {"ok": False, "text": f"⚠️ Ошибка связи с терминалом: {e}"}
-
-
+    urls_to_try = [
+        f"{TERMINAL_URL}{endpoint}",
+        f"http://amvera-grobotes-run-weex-terminal:80{endpoint}",
+        f"http://amvera-grobotes-run-weex-terminal:8000{endpoint}",
+        f"http://weex-terminal:80{endpoint}",
+    ]
+    errs = []
+    async with aiohttp.ClientSession() as session:
+        for url in urls_to_try:
+            try:
+                async with session.post(url, json=payload, timeout=8) as resp:
+                    data = await resp.json()
+                    if resp.status >= 400 and isinstance(data, dict) and "detail" in data:
+                        return {"ok": False, "text": f"⚠️ {data['detail']}"}
+                    return data
+            except Exception as e:
+                errs.append(f"{url}: {e}")
+                continue
+    return {"ok": False, "text": f"⚠️ Ошибка связи с терминалом:\n" + "\n".join(errs[:2])}
 async def check_user_linked(chat_id: int) -> bool:
     if chat_id in linked_users_cache:
         return True
