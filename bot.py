@@ -75,10 +75,9 @@ def get_bottom_menu(chat_id: int, is_linked: bool = False) -> ReplyKeyboardMarku
 async def post_terminal(endpoint: str, payload: dict) -> dict:
     payload["secret"] = BOT_WEBHOOK_SECRET
     urls_to_try = [
+        f"http://run-weex-terminal:80{endpoint}",
+        f"http://run-weex-terminal:8000{endpoint}",
         f"{TERMINAL_URL}{endpoint}",
-        f"https://amvera.tech{endpoint}",
-        f"http://amvera-grobotes-run-weex-terminal:8000{endpoint}",
-        f"http://amvera-grobotes-run-weex-terminal:80{endpoint}",
     ]
 
     errs = []
